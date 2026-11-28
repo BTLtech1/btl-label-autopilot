@@ -36,6 +36,7 @@ Your computer can be off. Nothing reaches into your home network, so there's no 
 2. Connect your stores: **Settings → Stores** (Etsy, eBay, Shopify...).
 3. Make a **Live** API token on Shippo's API page. It starts with `shippo_live_`. Keep the tab open.
 4. Optional, for free test labels: also copy the **Test** token (`shippo_test_`).
+5. Set labels to print right on a label printer: **Settings → Shipping labels**, label size **4×6**, format **PDF**. Labels the autopilot buys are always 4×6; this fixes the ones you buy by hand, which otherwise land in the corner of a letter page.
 
 ### 2. GitHub
 
