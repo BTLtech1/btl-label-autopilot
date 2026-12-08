@@ -243,6 +243,25 @@ async function mayBuy(env, s, placedMs, now = Date.now()) {
   return true;
 }
 
+// Fixes a common buyer typo before the address goes to Shippo: the house number alone on the first
+// street line and the street on the second ("2019" + "E Silver St", often from typing "2019, E Silver St").
+// Shippo then reads the street as an apartment and can't verify it. Also drops a comma right after the
+// house number. Anything else is left exactly as the buyer typed it. Accepts a Shippo address object
+// (or its id, which is passed through untouched).
+const UNIT_WORD = /^(apt|apartment|unit|ste|suite|#|bldg|building|fl|floor|rm|room|lot|spc|space|trlr|pmb|po box|p\.?o\.? box)\b/i;
+function tidyAddress(a) {
+  if (!a || typeof a !== "object") return a;
+  let s1 = String(a.street1 || "").trim(), s2 = String(a.street2 || "").trim();
+  const numOnly = /^(\d+[A-Za-z]?(-\d+)?)\s*,?$/.exec(s1);
+  if (numOnly && s2 && /^[A-Za-z]/.test(s2) && !UNIT_WORD.test(s2)) { s1 = `${numOnly[1]} ${s2}`; s2 = ""; }
+  s1 = s1.replace(/^(\d+[A-Za-z]?)\s*,\s+/, "$1 ");
+  if (s1 === String(a.street1 || "").trim() && s2 === String(a.street2 || "").trim()) return a.object_id || a;
+  const out = {};
+  for (const k of ["name", "company", "street1", "street2", "city", "state", "zip", "country", "email", "phone"]) if (a[k] != null) out[k] = a[k];
+  out.street1 = s1; out.street2 = s2;
+  return out;
+}
+
 // A big "NEEDS YOU" slip for an order whose label wasn't bought, so it isn't forgotten.
 // It's a blank picture plus a note the bridge prints large (bridge firmware 1.9.6+).
 const BLANK_PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
@@ -306,7 +325,7 @@ async function checkOrders(env) {
     const ref = `${app || "Order"} ${o.order_number || o.object_id.slice(-8)}`;
 
     const r = await buyAndQueue(env, s, env.SHIPPO_API_KEY, {
-      addressTo: o.to_address?.object_id || o.to_address, oz, orderId: o.object_id, ref, labelWords: labelText(codes, tag), pkg: packageFor(lines, s), printer: printerFor(lines, s),
+      addressTo: tidyAddress(o.to_address), oz, orderId: o.object_id, ref, labelWords: labelText(codes, tag), pkg: packageFor(lines, s), printer: printerFor(lines, s),
     });
     await env.LABELS.put(doneKey, JSON.stringify(r), { expirationTtl: KEEP_ORDERS });
     const entry = { at: new Date().toISOString(), order: ref, codes, ...(r.ok ? { tracking: r.tracking, cost: r.cost, service: r.service } : { held: r.reason }) };
@@ -340,8 +359,8 @@ async function stripeHook(request, env) {
   const a = ship.address;
   const order = {
     id: session.id, placed: Date.now(), lines,
-    addressTo: { name: ship.name, street1: a.line1, street2: a.line2 || "", city: a.city, state: a.state,
-                 zip: a.postal_code, country: a.country, email: session.customer_details?.email || s.from.email },
+    addressTo: tidyAddress({ name: ship.name, street1: a.line1, street2: a.line2 || "", city: a.city, state: a.state,
+                 zip: a.postal_code, country: a.country, email: session.customer_details?.email || s.from.email }),
   };
   if (s.timing.mode !== "now" && s.autoBuy) {
     // Wait for the delay or the next batch: keep it in a list the 15-minute check works through.

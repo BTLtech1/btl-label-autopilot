@@ -81,7 +81,7 @@ Click **Print a free test label** on the settings page. It should print within a
 
 On the settings page, choose **Right away**, **After a wait** (so buyers can cancel first) or **In batches at set times** (like 07:00 and 13:00). Website orders that get refunded while waiting are skipped. Etsy, eBay and other stores also depend on how often Shippo imports their orders (real time or up to an hour).
 
-If a label isn't bought (over your limit, international, address problem), a big **NEEDS YOU** slip prints instead, so the order isn't forgotten. It says why in a few words (for example "Address problem", "No rates offered" or "Payment failed"); the full reason is under **Recent labels** on the settings page.
+If a label isn't bought (over your limit, international, address problem), a big **NEEDS YOU** slip prints instead, so the order isn't forgotten. It also fixes one common buyer typo by itself: the house number alone on the first street line and the street name on the second (from typing "2019, E Silver St"), which Shippo can't verify. The slip says why in a few words (for example "Address problem", "No rates offered" or "Payment failed"); the full reason is under **Recent labels** on the settings page.
 
 ## More than one printer
 
