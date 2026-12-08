@@ -18,7 +18,7 @@
 //
 // https://github.com/BTLtech1/btl-label-autopilot   Made by BTL.
 
-const VERSION = "1.2.0";
+const VERSION = "1.2.1";
 const DAY = 60 * 60 * 24;
 const KEEP_ORDERS = DAY * 60;   // how long "already handled" markers are kept
 const KEEP_JOBS = DAY * 14;     // printed or not, labels leave the queue after this
@@ -250,10 +250,25 @@ async function queueHeldNote(env, s, { ref, codes, reason, country, app, printer
   if (!s.heldSlips) return;
   const intl = country && String(country).toUpperCase() !== "US";
   const price = /\$(\d+\.\d\d)/.exec(reason || "");
-  const head = intl ? "INTERNATIONAL" : /limit/.test(reason || "") && price ? `LABEL $${price[1]}` : "NOT BOUGHT";
+  const bought = /^label bought/.test(reason || "");
+  const head = intl ? "INTERNATIONAL" : /limit/.test(reason || "") && price ? `LABEL $${price[1]}` : bought ? "NOT PRINTED" : "NOT BOUGHT";
   const fit = (x) => String(x || "").replace(/[^\x20-\x7e]/g, "").replace(/\|/g, "/").slice(0, 18);
-  const where = intl && /etsy/i.test(app || "") ? "Buy it on Etsy" : "Buy it in Shippo";
-  await queueJob(env, BLANK_PNG, "", printer || s.printers[0].id, ["NEEDS YOU", head, fit(ref), fit(codes), where].join("|"));
+  const where = bought ? "Print it in Shippo" : intl && /etsy/i.test(app || "") ? "Buy it on Etsy" : "Buy it in Shippo";
+  const why = intl || /limit/.test(reason || "") ? "" : slipReason(reason);
+  await queueJob(env, BLANK_PNG, "", printer || s.printers[0].id, ["NEEDS YOU", head, why, fit(ref), fit(codes), where].filter(Boolean).join("|"));
+}
+
+// The reason a label wasn't bought, in 18 characters or less, for the NEEDS YOU slip.
+// The full reason is on the settings page under Recent labels.
+function slipReason(reason) {
+  const r = String(reason || "");
+  if (/^label bought/.test(r)) return "Download failed";
+  if (/no (USPS )?rates/i.test(r)) return "No rates offered";
+  if (/card|payment|billing|balance|fund|credit|declin/i.test(r)) return "Payment failed";
+  if (/address|street|zip|postal|city|state|country|recipient|deliverable/i.test(r)) return "Address problem";
+  if (/couldn't price/.test(r)) return "Shippo can't price";
+  if (/purchase failed/.test(r)) return "Purchase failed";
+  return r ? "See Recent labels" : "";
 }
 
 async function checkOrders(env) {
