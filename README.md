@@ -91,6 +91,8 @@ On the settings page, choose **Right away**, **After a wait** (so buyers can can
 
 If a label isn't bought (over your limit, international, address problem), a big **NEEDS YOU** slip prints instead, so the order isn't forgotten. It also fixes one common buyer typo by itself: the house number alone on the first street line and the street name on the second (from typing "2019, E Silver St"), which Shippo can't verify. The slip says why in a few words (for example "Address problem", "No rates offered" or "Payment failed"); the full reason is under **Recent labels** on the settings page.
 
+Optional: on a Saturday, the day's first label can be followed by a **NO MAIL SUNDAY** slip, as a reminder that the post office is closed the next day. It's off until you tick it on the settings page, and then it only prints on Saturdays when a label was bought.
+
 ## More than one printer
 
 Pack different products in different spots? Add up to 4 printers on the settings page (each needs its own bridge), then pick a printer for each item code. Each printer gets its own Queue token. Orders with items for different printers go to the printer you choose.

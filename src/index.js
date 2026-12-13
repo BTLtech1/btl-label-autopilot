@@ -18,7 +18,7 @@
 //
 // https://github.com/BTLtech1/btl-label-autopilot   Made by BTL.
 
-const VERSION = "1.3.0";
+const VERSION = "1.4.0";
 const DAY = 60 * 60 * 24;
 const KEEP_ORDERS = DAY * 60;   // how long "already handled" markers are kept
 const KEEP_JOBS = DAY * 14;     // printed or not, labels leave the queue after this
@@ -43,6 +43,7 @@ const DEFAULTS = {
   // cancel), or "times" (in batches at set times of day, in your time zone).
   timing: { mode: "now", delayMin: 60, times: "07:00", tz: "America/Los_Angeles" },
   heldSlips: true,   // print a "NEEDS YOU" slip when a label isn't bought
+  saturdaySlip: false, // on Saturdays, print a "NO MAIL SUNDAY" reminder after the day's first label (off unless ticked)
 };
 
 export default {
@@ -203,6 +204,7 @@ async function buyAndQueue(env, s, key, { addressTo, oz, orderId, ref, labelWord
   const img = await fetch(tx.data.label_url);
   if (!img.ok) return { ok: false, reason: "label bought, but it couldn't be downloaded; print it from Shippo", tracking: tx.data.tracking_number };
   await queueJob(env, await img.arrayBuffer(), labelWords, printer || s.printers[0].id);
+  if (!String(key).startsWith("shippo_test_")) await saturdaySlip(env, s, printer || s.printers[0].id);
   return { ok: true, tracking: tx.data.tracking_number, cost: rate.amount, service: `${rate.provider} ${rate.servicelevel?.name || ""}`.trim() };
 }
 
@@ -275,6 +277,19 @@ async function queueHeldNote(env, s, { ref, codes, reason, country, app, printer
   const where = bought ? "Print it in Shippo" : intl && /etsy/i.test(app || "") ? "Buy it on Etsy" : "Buy it in Shippo";
   const why = intl || /limit/.test(reason || "") ? "" : slipReason(reason);
   await queueJob(env, BLANK_PNG, "", printer || s.printers[0].id, ["NEEDS YOU", head, why, fit(ref), fit(codes), where].filter(Boolean).join("|"));
+}
+
+// On a Saturday (in your time zone, from the settings page), the first label bought for each printer is
+// followed by one "NO MAIL SUNDAY" slip, so packages aren't left waiting for a pickup that won't come.
+// No labels on a Saturday, no slip. (Two labels within a minute of each other can, rarely, both get one.)
+async function saturdaySlip(env, s, printer) {
+  if (!s.saturdaySlip) return;
+  const tz = validTz(s.timing.tz) ? s.timing.tz : DEFAULTS.timing.tz, now = new Date();
+  if (new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(now) !== "Sat") return;
+  const key = pk(`satslip:${new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(now)}`, printer);
+  if (await env.LABELS.get(key)) return;
+  await env.LABELS.put(key, "1", { expirationTtl: DAY * 3 });
+  await queueJob(env, BLANK_PNG, "", printer, "NO MAIL SUNDAY|Post office is|closed tomorrow");
 }
 
 // The reason a label wasn't bought, in 18 characters or less, for the NEEDS YOU slip.
@@ -739,6 +754,7 @@ function readForm(f, old) {
     capCents: Math.round(num("cap", old.capCents / 100) * 100),
     carriers: g("carriers") === "any" ? "any" : "usps",
     heldSlips: f.get("heldSlips") === "on",
+    saturdaySlip: f.get("saturdaySlip") === "on",
     timing: {
       mode: ["now", "delay", "times"].includes(g("tmode")) ? g("tmode") : "now",
       delayMin: Math.max(0, Math.round(num("tdelay", old.timing.delayMin))),
@@ -851,6 +867,7 @@ function settingsHtml(s, x) {
     </div>
     <p class="muted">Orders whose cheapest label costs more than this wait for you in Shippo.</p>
     <label class="check"><input type="checkbox" name="heldSlips" ${s.heldSlips ? "checked" : ""}> Print a "NEEDS YOU" slip when a label isn't bought (over the limit, international, address problem)</label>
+    <label class="check"><input type="checkbox" name="saturdaySlip" ${s.saturdaySlip ? "checked" : ""}> On Saturdays, print a "NO MAIL SUNDAY" reminder after the day's first label (only if a label was bought that day)</label>
     <h3>When to buy</h3>
     <label class="check"><input type="radio" name="tmode" value="now" ${s.timing.mode === "now" ? "checked" : ""}> Right away</label>
     <label class="check"><input type="radio" name="tmode" value="delay" ${s.timing.mode === "delay" ? "checked" : ""}> After a wait, so buyers can cancel first:
