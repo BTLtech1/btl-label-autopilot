@@ -18,7 +18,7 @@
 //
 // https://github.com/BTLtech1/btl-label-autopilot   Made by BTL.
 
-const VERSION = "1.2.1";
+const VERSION = "1.3.0";
 const DAY = 60 * 60 * 24;
 const KEEP_ORDERS = DAY * 60;   // how long "already handled" markers are kept
 const KEEP_JOBS = DAY * 14;     // printed or not, labels leave the queue after this
@@ -563,6 +563,7 @@ async function adminRoute(request, url, env) {
     await env.LABELS.put(pk("print_token", id), randomToken());
     return back("Made a new mailbox key. Copy it into your bridge's Queue token.");
   }
+  if (request.method === "POST" && url.pathname === "/admin/ship") return shipByHand(request, url, env);
   if (url.pathname !== "/admin") return text("Not found", 404);
 
   const s = await getSettings(env);
@@ -577,6 +578,112 @@ async function adminRoute(request, url, env) {
     since: await env.LABELS.get("orders_since"), hasKey: !!env.SHIPPO_API_KEY,
     stripe: !!(env.STRIPE_WEBHOOK_SECRET && env.STRIPE_API_KEY),
   })));
+}
+
+// ---------------------------------------------------------------- ship by hand
+// Orders that came by message: paste an address, check the price, then buy and print it like any other order.
+const STATES = "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC PR VI GU AS MP AA AE AP".split(" ");
+const UNIT_START = /^(apt|apartment|unit|ste|suite|#|bldg|building|fl|floor|rm|room|lot|spc|space|trlr|pmb|box)\b/i;
+
+// "Name / street / [unit] / City, ST 12345 / [United States]" in any reasonable layout. Returns the fields it found.
+function parseAddress(text) {
+  let lines = String(text || "").split(/\r?\n/).map((l) => l.trim().replace(/\s+/g, " ")).filter(Boolean);
+  const out = { name: "", street1: "", street2: "", city: "", state: "", zip: "", country: "US" };
+  if (lines.length && /^(united states( of america)?|usa|us|u\.s\.a?\.?)$/i.test(lines[lines.length - 1])) lines.pop();
+  else if (lines.length > 2 && !/\d/.test(lines[lines.length - 1]) && !/,/.test(lines[lines.length - 1])) out.country = lines.pop();
+  // the city line: "City, ST 12345" or "City ST 12345-6789"
+  let ci = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = /^(.*?)[,\s]+([A-Za-z]{2})\.?[,\s]+(\d{5})(?:-?(\d{4}))?$/.exec(lines[i]);
+    if (m && STATES.includes(m[2].toUpperCase())) { out.city = m[1].replace(/,$/, "").trim(); out.state = m[2].toUpperCase(); out.zip = m[3] + (m[4] ? "-" + m[4] : ""); ci = i; break; }
+  }
+  const before = ci >= 0 ? lines.slice(0, ci) : lines;
+  // name: the first line without a house number, unless it's the only street-like line
+  if (before.length && !/^\d/.test(before[0]) && !/^(po|p\.o\.)\s*box/i.test(before[0])) out.name = before.shift();
+  const street = [], unit = [];
+  for (const l of before) (street.length && UNIT_START.test(l) ? unit : street).push(l);
+  out.street1 = street.shift() || "";
+  out.street2 = [...street, ...unit].join(" ");
+  return out;
+}
+
+const fieldH = (name, label, value, attrs = "") => `<label>${label}<input name="${name}" value="${esc(value)}" ${attrs}></label>`;
+
+function itemLines(text) {
+  return String(text || "").split(",").map((t) => t.trim()).filter(Boolean).map((t) => {
+    const m = /^(\d+)\s*x\s*(.+)$/i.exec(t) || /^(.+?)\s*x\s*(\d+)$/i.exec(t);
+    if (!m) return { title: t, quantity: 1 };
+    return /^\d+$/.test(m[1]) ? { title: m[2], quantity: +m[1] } : { title: m[1], quantity: +m[2] };
+  });
+}
+
+async function shipByHand(request, url, env) {
+  const s = await getSettings(env);
+  const f = await request.formData();
+  const g = (k) => String(f.get(k) || "").trim();
+  const key = env.SHIPPO_API_KEY;
+  const back = (msg) => Response.redirect(`${url.origin}/admin?msg=${encodeURIComponent(msg)}`, 303);
+  if (!key) return back("Add the SHIPPO_API_KEY secret first.");
+  if (!fromReady(s)) return back("Fill in your return address first.");
+
+  const a = g("street1") ? { name: g("name"), street1: g("street1"), street2: g("street2"), city: g("city"), state: g("state").toUpperCase(), zip: g("zip"), country: g("country") || "US" } : parseAddress(g("paste"));
+  const lines = itemLines(g("items"));
+  const pkgIdx = Math.min(Math.max(parseInt(g("pkg"), 10) || 0, 0), s.packages.length - 1);
+  const pkg = lines.length ? packageFor(lines, s) : s.packages[pkgIdx];
+  const box = g("pkg") !== "" && s.packages[pkgIdx] && s.packages[pkgIdx].length * s.packages[pkgIdx].width * s.packages[pkgIdx].height >= pkg.length * pkg.width * pkg.height ? s.packages[pkgIdx] : pkg;
+  const oz = lines.length ? ouncesFor(lines, s.rules, s.defaultOz) : s.defaultOz;
+  const codes = lines.length ? codesFor(lines, s.rules) : "";
+  const printer = s.printers.find((p) => p.id === g("printer"))?.id || (lines.length ? printerFor(lines, s) : s.printers[0].id);
+  const ref = `Hand ${g("ref") || a.name || "order"}`.slice(0, 40);
+
+  const problems = [];
+  if (!a.name) problems.push("the buyer's name");
+  if (!a.street1) problems.push("the street address");
+  if (!a.city || !a.state || !/^\d{5}(-\d{4})?$/.test(a.zip)) problems.push("the city, 2-letter state and ZIP");
+  const intl = (a.country || "US").toUpperCase() !== "US";
+
+  const hidden = Object.entries({ ...a, items: g("items"), ref: g("ref"), pkg: String(s.packages.indexOf(box)), printer })
+    .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("");
+  const fields = `<div class="grid">${fieldH("name", "Name", a.name)}${fieldH("street1", "Street", a.street1)}${fieldH("street2", "Apt, suite, unit (optional)", a.street2)}
+    ${fieldH("city", "City", a.city)}${fieldH("state", "State", a.state, 'maxlength="2"')}${fieldH("zip", "ZIP", a.zip)}</div>
+    <input type="hidden" name="country" value="${esc(a.country)}"><input type="hidden" name="items" value="${esc(g("items"))}">
+    <input type="hidden" name="ref" value="${esc(g("ref"))}"><input type="hidden" name="pkg" value="${s.packages.indexOf(box)}"><input type="hidden" name="printer" value="${esc(printer)}">`;
+  const summary = `<p>Box: <b>${esc(box.name)}</b> &middot; ${Number(oz).toFixed(1)} oz${codes ? ` &middot; Label says <b>${esc(codes)}</b>` : ""}</p>`;
+  const again = (msg) => html(page("Ship by hand", `<p class="held">${msg}</p>
+    <form method="post" action="/admin/ship"><input type="hidden" name="step" value="quote">${fields}<button>Check the price</button></form><p><a href="/admin">Back</a></p>`));
+
+  if (intl) return again("This address is outside the US. International labels need a customs form, so buy this one in Shippo.");
+  if (problems.length) return again(`Please check ${problems.join(", ")}. Fix it below, then check the price again.`);
+
+  if (g("step") === "buy") {
+    const maxCents = Math.min(parseInt(g("max"), 10) || 0, s.capCents);
+    const r = await buyAndQueue(env, s, key, { addressTo: tidyAddress(a), oz, ref, labelWords: labelText(codes, "HD"), pkg: box, printer, capCents: maxCents + 1 });
+    await logEntry(env, { at: new Date().toISOString(), order: ref, codes, ...(r.ok ? { tracking: r.tracking, cost: r.cost, service: r.service } : { held: r.reason }) });
+    return back(r.ok ? `Bought: $${r.cost} ${r.service}, tracking ${r.tracking}. It's printing.` : `Not bought: ${r.reason}`);
+  }
+
+  // Price check only: rate the shipment without buying.
+  const shipment = await shippo("/shipments/", key, {
+    address_from: { ...s.from, country: "US" }, address_to: tidyAddress(a), async: false, metadata: ref,
+    parcels: [{ length: String(box.length), width: String(box.width), height: String(box.height), distance_unit: "in", weight: Number(oz).toFixed(2), mass_unit: "oz" }],
+  });
+  if (!shipment.ok) return again(`Shippo couldn't price this: ${esc(shippoError(shipment.data) || shipment.status)}`);
+  let rates = shipment.data.rates || [];
+  if (s.carriers === "usps") rates = rates.filter((r) => /usps/i.test(r.provider || ""));
+  rates.sort((x, y) => parseFloat(x.amount) - parseFloat(y.amount));
+  if (!rates.length) return again("Shippo offered no rates for this address. Check it and try again.");
+  const rate = rates[0], cents = Math.round(parseFloat(rate.amount) * 100);
+  const over = cents >= s.capCents;
+  return html(page("Ship by hand", `
+    <section><h2>Check, then buy</h2>
+    <p class="big">$${esc(rate.amount)} &middot; ${esc(rate.provider)} ${esc(rate.servicelevel?.name || "")}${rate.estimated_days ? ` &middot; about ${esc(rate.estimated_days)} days` : ""}</p>
+    ${summary}
+    <p><b>${esc(a.name)}</b><br>${esc(a.street1)}${a.street2 ? `<br>${esc(a.street2)}` : ""}<br>${esc(a.city)}, ${esc(a.state)} ${esc(a.zip)}</p>
+    ${over ? `<p class="held">That's at or over your $${(s.capCents / 100).toFixed(2)} limit, so it won't be bought here. Buy it in Shippo, or raise the limit.</p>`
+      : `<form method="post" action="/admin/ship"><input type="hidden" name="step" value="buy"><input type="hidden" name="max" value="${cents}">${hidden}<button class="primary">Buy for $${esc(rate.amount)} and print</button></form>`}
+    </section>
+    <section><h2>Something wrong?</h2><form method="post" action="/admin/ship"><input type="hidden" name="step" value="quote">${fields}<button>Check the price again</button></form>
+    <p><a href="/admin">Cancel</a></p></section>`));
 }
 
 // Newest version number published on GitHub (cached by Cloudflare for an hour).
@@ -709,6 +816,23 @@ function settingsHtml(s, x) {
     <p class="muted">${s.timing.mode === "times" ? `Labels are bought in batches. Next batch: <b>${esc(nextBatchText(s.timing))}</b>.`
       : s.timing.mode === "delay" ? `Labels are bought once an order is ${esc(s.timing.delayMin)} minutes old.` : "Labels are bought as soon as an order comes in."}
       Stores are checked every 5 minutes.</p>
+  </section>
+
+  <section>
+    <h2>Ship by hand</h2>
+    <p>For orders that came by message, text or in person. Paste the address, say what's in the box, and check the price. Nothing is bought until you press Buy on the next page.</p>
+    <form method="post" action="/admin/ship">
+      <input type="hidden" name="step" value="quote">
+      <label>Address (paste it as the buyer sent it: name, street, city, state and ZIP)
+        <textarea name="paste" rows="5" placeholder="Sam Buyer&#10;123 Main St Apt 4&#10;Portland, OR 97201" style="width:100%;font:inherit"></textarea></label>
+      <div class="grid">
+        ${field("items", "What's in the box (like the item titles, comma between items, 2x for two)", "", 'placeholder="2x Gen 3, Gen 1&amp;2"')}
+        ${field("ref", "Note for your records (optional)", "", 'placeholder="Instagram DM"')}
+        <label>Package<select name="pkg">${s.packages.map((pk, i) => `<option value="${i}">${esc(pk.name)}</option>`).join("")}</select></label>
+        ${multi ? `<label>Printer<select name="printer">${printerOpts("main")}</select></label>` : ""}
+      </div>
+      <button>Check the price</button>
+    </form>
   </section>
 
   <section>

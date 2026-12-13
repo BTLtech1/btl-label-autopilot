@@ -28,6 +28,14 @@ flowchart LR
 
 Your computer can be off. Nothing reaches into your home network, so there's no router setup. If the printer is unplugged or out of power, labels wait in the mailbox (up to 14 days) and print when it's back.
 
+## Ship by hand
+
+Got an order by message, text or in person? On the settings page, **Ship by hand**: paste the address the way
+the buyer sent it, type what's in the box (like `2x Gen 3`), and press **Check the price**. The next page shows
+the cheapest label and the address it read, so you can fix anything. Nothing is bought until you press **Buy**,
+and it never spends more than the price it showed you or your limit. The label prints like any other order,
+with your item codes and `HD` (by hand). US addresses only; buy international ones in Shippo.
+
 ## Set it up (about 10 minutes)
 
 ### 1. Shippo
