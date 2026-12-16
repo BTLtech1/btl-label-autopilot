@@ -1,0 +1,36 @@
+name: Update Label Autopilot
+
+# One click to get the newest Label Autopilot: Actions -> "Update Label Autopilot" -> Run workflow.
+# It copies the newest code from BTLtech1/btl-label-autopilot into this copy, and Cloudflare redeploys it
+# by itself about a minute later. Your settings, address and print queue are kept (they live in Cloudflare,
+# not in these files). wrangler.jsonc (your Worker's name and storage) and package files are left alone.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    if: github.repository != 'BTLtech1/btl-label-autopilot'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Copy the newest version in
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/BTLtech1/btl-label-autopilot.git "$RUNNER_TEMP/new"
+          NEW=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['version'])" "$RUNNER_TEMP/new/version.json")
+          OLD=$(python3 -c "import json;print(json.load(open('version.json'))['version'])" 2>/dev/null || echo "unknown")
+          echo "This copy has $OLD. The newest is $NEW."
+          for f in src version.json README.md AGENTS.md; do
+            rm -rf "$f"
+            cp -r "$RUNNER_TEMP/new/$f" "$f"
+          done
+          git add -A
+          if git diff --cached --quiet; then echo "Already up to date: nothing to do."; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Update to Label Autopilot $NEW"
+          git push
+          echo "Updated to $NEW. Cloudflare redeploys it in about a minute."

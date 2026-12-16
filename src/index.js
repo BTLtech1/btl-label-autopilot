@@ -18,7 +18,7 @@
 //
 // https://github.com/BTLtech1/btl-label-autopilot   Made by BTL.
 
-const VERSION = "1.4.0";
+const VERSION = "1.4.1";
 const DAY = 60 * 60 * 24;
 const KEEP_ORDERS = DAY * 60;   // how long "already handled" markers are kept
 const KEEP_JOBS = DAY * 14;     // printed or not, labels leave the queue after this

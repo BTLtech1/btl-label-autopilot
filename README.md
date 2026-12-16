@@ -111,11 +111,17 @@ Website orders print within seconds, tagged `ST`. If a label can't be bought (ov
 
 Your settings page says when a new version is out. To update:
 
-1. Open [src/index.js](src/index.js) here and click **Copy raw file** (the two-squares button above the code).
-2. In your own copy on GitHub (Cloudflare made it when you clicked Deploy), open `src/index.js` and click the pencil icon.
-3. Select everything (Ctrl+A), paste, and click **Commit changes**.
+1. Open your own copy on GitHub (Cloudflare made it when you clicked Deploy) and click the **Actions** tab.
+2. Click **Update Label Autopilot** on the left, then **Run workflow** → **Run workflow**.
 
 About a minute later Cloudflare redeploys it by itself. Your settings, address and print queue are kept.
+
+No **Update Label Autopilot** in the list (copies made before 1.4.1)? Update by hand once, and you'll have
+it from then on: open [src/index.js](src/index.js) here and click **Copy raw file** (the two-squares button
+above the code); in your copy open `src/index.js`, click the pencil icon, select everything (Ctrl+A), paste and
+**Commit changes**. Do the same for `version.json`, then add the file
+[.github/workflows/update.yml](.github/workflows/update.yml) the same way (**Add file** → **Create new file**,
+name it `.github/workflows/update.yml`).
 
 ## Problems
 
